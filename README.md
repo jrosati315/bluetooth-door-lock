@@ -1,78 +1,55 @@
-# Bluetooth Door Lock
+# ESP32 Door Lock
 
-I’m building a Bluetooth-controlled door lock that I can operate from my iPhone. The goal is a compact assembly with a custom enclosure, dedicated PCB, and an iPhone app that exposes lock and unlock actions through Shortcuts.
+I can tap **Lock Door** or **Unlock Door** on my iPhone and watch a stepper motor turn on my workbench. My first version used Bluetooth Low Energy and required opening LightBlue and typing a command. I kept the same ESP32, motor, and driver and added a local Wi-Fi interface so Apple Shortcuts could send each command in one tap.
 
-The current prototype uses an ESP32 and a stepper motor. I can send commands from my phone to move the mechanism in either direction, and an RGB LED shows when it is moving and which command has finished. The next major task is designing the enclosure and mounting system in SolidWorks.
+## What works on the bench
 
-## Working prototype
+The ESP32-WROOM-32E receives the request, checks a shared key, and drives a 5 V 28BYJ-48 stepper through its driver board. Each command moves the motor 512 steps at a configured 10 RPM. The RGB LED turns yellow during travel, then red after a lock command or green after an unlock command. I tuned the yellow to red 255 and green 190 so the two colors are easy to distinguish on this LED.
 
-The firmware runs on an ESP32-WROOM-32E and receives commands over Bluetooth Low Energy. An unlock command advances the stepper by 512 steps; a lock command moves it back by the same amount. The LED turns yellow during movement, then green after an unlock command or red after a lock command. I adjusted the red and green brightness separately to get a readable yellow.
+The Wi-Fi firmware remembers the last movement until the board restarts. Tapping **Lock Door** twice moves the motor once. After a restart the LED starts dark and the first command runs. The prototype has no position sensor, so a green LED records a completed unlock command even if the shaft slipped. The phone controls the motor on the bench today. Testing it on a physical deadbolt is the next mechanical milestone.
 
-I have tested phone connectivity, motor movement, and the LED indication on the prototype. It currently uses an existing Bluetooth app, which requires opening the app to send commands. That proves the basic control path, but it is not the interaction I want for the finished lock.
+## Firmware
 
-[View the Arduino firmware](firmware/BluetoothLock/BluetoothLock.ino).
-
-## Where I’m taking the design
-
-### Mechanical assembly
-
-I want the lock to withstand force through its mechanism, mounts, and fasteners. The SolidWorks work will define how the motor drives the lock, how the assembly attaches to the door, and how the electronics fit inside the enclosure. A key design requirement is to keep the force holding the door closed out of the motor’s gears.
-
-Before settling on materials or wall thicknesses, I need to document the dimensions, mounting constraints, and required holding force. Fit checks and physical load testing will determine whether the design meets those requirements; strength has not been validated yet. Manual operation and access during a power failure also need to be addressed.
-
-### Custom electronics
-
-The planned PCB will replace the development-board wiring with a dedicated controller that supports Bluetooth communication with an iPhone and can be programmed with the project firmware. It will bring together the controller, motor-driver connections, power regulation, programming access, status LED, and connections for position feedback.
-
-The final controller and power source are still open decisions. The ESP32 already provides working BLE communication, so changing processors is not a prerequisite for improving the phone interface. Board size and component selection will follow the mechanical and power requirements.
-
-### iPhone control
-
-The intended app will provide separate Lock and Unlock actions, with Shortcuts support so I can operate the lock with one tap instead of navigating a general-purpose Bluetooth app. This stage still needs implementation and testing, including reconnection, operation while the app is backgrounded, and confirmation that the lock reached its intended position.
-
-### Feedback and reliability
-
-The current firmware tracks commands rather than measuring bolt position. Adding position feedback will let the system distinguish a completed movement from a jam or missed steps. I also plan to improve repeated-command handling, move motor operation out of the BLE callback, and add authenticated access before treating the prototype as a usable door lock.
-
-## Development status
-
-| Area | Status |
+| Sketch | What I used it for |
 | --- | --- |
-| ESP32 BLE commands from a phone | Working on the prototype |
-| Stepper movement and RGB status indication | Working on the prototype |
-| SolidWorks enclosure and mounting design | Planned; next major task |
-| Position feedback and authenticated access | Planned |
-| Dedicated PCB and power system | Planned |
-| iPhone app and Shortcuts integration | Planned |
-| Mechanical load and durability testing | Not yet performed |
+| [WiFiLock](firmware/WiFiLock/WiFiLock.ino) | Current bench prototype with one-tap iPhone control, motor movement, and LED feedback |
+| [WiFiConnectionTest](firmware/WiFiConnectionTest/WiFiConnectionTest.ino) | Isolating the phone-to-ESP32 connection with a read-only status request |
+| [BluetoothLock](firmware/BluetoothLock/BluetoothLock.ino) | Original BLE prototype that accepts text commands from LightBlue |
 
-This repository will hold the firmware, CAD models, PCB design files, app source, and test results as the project develops. The current build is a proof of concept, not a validated security product.
+## Next steps
+
+I plan to measure the travel and torque a deadbolt needs, then build an exposed motor mount and coupling so I can see where the mechanism binds. That test will tell me whether the current motor is suitable. The SolidWorks enclosure will need room for manual operation, accessible fasteners, and a removable cover for servicing the electronics. The mount and lock hardware should carry the force on the door. Fit, holding force, and durability still need physical testing.
+
+On the electronics side, I want to add bolt-position feedback and measure the current draw before choosing a battery or plug-in supply. Those results will guide the motor driver, power regulation, and layout of a dedicated PCB. A native iPhone app with Bluetooth and Shortcuts support remains a longer-term goal.
 
 <details>
-<summary>Prototype setup, wiring, and BLE interface</summary>
+<summary>Run the Wi-Fi prototype in Arduino IDE and Apple Shortcuts</summary>
 
-### Arduino setup
+1. Open the WiFiLock sketch. Install **esp32 by Espressif Systems** in Boards Manager and **Stepper by Arduino** in Library Manager. Select **ESP32 Dev Module** and the board’s port. The Wi-Fi sketch was compiled with ESP32 board package 3.3.12.
+2. Create a local file named `arduino_secrets.h` beside the sketch. Replace the three placeholders below with your 2.4 GHz network name, password, and a private random key. Git ignores this filename. The connection-test sketch needs its own copy with just the first two definitions.
 
-Open `firmware/BluetoothLock/BluetoothLock.ino` in Arduino IDE. Install **esp32 by Espressif Systems** from Boards Manager and **Stepper by Arduino** from Library Manager. Select **ESP32 Dev Module**. The BLE headers are included with the ESP32 board package; no separate BLE library is required. The development computer had board package 3.3.12 installed when this baseline was saved.
+   ```cpp
+   #define WIFI_SSID "your-network-name"
+   #define WIFI_PASSWORD "your-network-password"
+   #define LOCK_KEY "replace-with-a-private-random-key"
+   ```
 
-### Wiring recorded in the firmware
+3. Upload the sketch, open Serial Monitor at **115200**, and read the ESP32’s IP address. On the same home network, open `http://<esp-ip>/status` in Safari. The response should be `ESP32 is online`.
+4. In Shortcuts, add **URL**, **Get Contents of URL**, and **Show Result**. For **Lock Door**, use `http://<esp-ip>/lock` and method **POST**. Under **Headers**, enter `X-Lock-Key` in the **Key** field and your private lock key in the **Text** field. Duplicate the shortcut for **Unlock Door** and change the path to `/unlock`.
 
-| Connection | ESP32 GPIO |
+The shared key is sent over plain HTTP. I use this version on my home network for bench testing. Using it on an entry door would require protecting commands in transit and testing manual access, power loss, and jam handling.
+
+| Connection | Setting |
 | --- | --- |
-| Stepper driver inputs, constructor order | 27, 25, 26, 33 |
-| Red LED through its own 220-ohm resistor | 18 |
-| Green LED through its own 220-ohm resistor | 19 |
-| RGB common cathode | GND |
+| Stepper driver inputs, in Arduino constructor order | GPIO 27, 25, 26, 33 |
+| RGB LED red and green, each through a 220 Ω resistor | GPIO 18 and 19 respectively |
+| RGB LED common cathode | GND |
 
-The blue LED channel is unused. Yellow uses red brightness 255 and green 190. The motor is configured for 2048 steps per revolution and 10 RPM. Motor and driver model numbers and power wiring still need to be documented. Motor coils connect through a driver, not directly to ESP32 GPIO.
+</details>
 
-### BLE interface
+<details>
+<summary>Original Bluetooth prototype</summary>
 
-- Device name: `ESP32Lock`
-- Service UUID: `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`
-- Writable characteristic UUID: `6E400002-B5A3-F393-E0A9-E50E24DCCA9E`
-- Write text `123` to request unlock; write text `000` to request lock.
-
-At startup the LED is off because the position is unknown. Repeated commands repeat the motor movement. There is no authentication configured in this firmware, and LED colors do not verify the physical lock position.
+Connect to **ESP32Lock** in LightBlue. The service UUID is `6E400001-B5A3-F393-E0A9-E50E24DCCA9E` and the writable characteristic is `6E400002-B5A3-F393-E0A9-E50E24DCCA9E`. Write the text `123` to request an unlock movement or `000` to request a lock movement. This earlier sketch runs the motor on every recognized write and accepts commands without authentication.
 
 </details>
